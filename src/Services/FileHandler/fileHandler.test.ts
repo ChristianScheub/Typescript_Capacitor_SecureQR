@@ -2,6 +2,7 @@ import { handleImageDownload } from './fileHandler';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import Logger from '../Logger/logger';
+import { setupDownloadLinkMocks } from '../../test-utils/domMockHelpers';
 
 jest.mock('@capacitor/filesystem');
 jest.mock('@capacitor/share');
@@ -61,7 +62,6 @@ describe('fileHandler', () => {
       const error = new Error('Filesystem error');
       (Filesystem.writeFile as jest.Mock).mockRejectedValue(error);
 
-      const { setupDownloadLinkMocks } = require('../../test-utils/domMockHelpers');
       const mocks = setupDownloadLinkMocks();
 
       await handleImageDownload(mockQRCode);
@@ -74,7 +74,6 @@ describe('fileHandler', () => {
       const error = new Error('Filesystem error');
       (Filesystem.writeFile as jest.Mock).mockRejectedValue(error);
 
-      const { setupDownloadLinkMocks } = require('../../test-utils/domMockHelpers');
       const mocks = setupDownloadLinkMocks();
 
       await handleImageDownload(mockQRCode);

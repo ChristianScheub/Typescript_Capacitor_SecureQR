@@ -9,26 +9,28 @@ interface QRScannerProps {
 
 export const QRScanner: React.FC<QRScannerProps> = ({ onScan }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
-  const qrScannerRef = useRef<any>(null);
+  const qrScannerRef = useRef<QrScanner | null>(null);
   const [isCameraReady, setIsCameraReady] = useState(false);
 
   useEffect(() => {
     if (videoRef.current) {
-      qrScannerRef.current = new QrScanner(
+      const scanner = new QrScanner(
         videoRef.current,
-        (result: string) => {
-          Logger.info("QR Code detected: " + result);
-          onScan(result);
-        }
+        (result: QrScanner.ScanResult) => {
+          Logger.info("QR Code detected: " + result.data);
+          onScan(result.data);
+        },
+        { returnDetailedScanResult: true }
       );
+      qrScannerRef.current = scanner;
 
-      qrScannerRef.current
+      scanner
         .start()
         .then(() => {
           Logger.info("Camera ready.");
           setIsCameraReady(true);
         })
-        .catch((error: any) => {
+        .catch((error: unknown) => {
           Logger.error("Error starting QR scanner: " + error);
           setIsCameraReady(false);
         });
