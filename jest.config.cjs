@@ -41,6 +41,7 @@ module.exports = {
         esModuleInterop: true,
         allowSyntheticDefaultImports: true,
         resolveJsonModule: true,
+        types: ['node', 'jest', '@testing-library/jest-dom'],
       },
     }],
   },
