@@ -6,17 +6,18 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+  workflow_call:   # started by release-on-merge.yml
 
 permissions:
   contents: write   # für GitHub-Release-Upload
 
 # ─── Required GitHub Secrets ──────────────────────────────────────────────────
 # IOS_CERTIFICATE_BASE64        — Apple Distribution .p12, base64-encoded
-#                                 (openssl base64 -in cert.p12 | tr -d '\n')
+#                                 (base64 -i cert.p12 | tr -d '\n')
 # IOS_CERTIFICATE_PASSWORD      — Passwort des .p12-Zertifikats
 # IOS_PROVISIONING_PROFILE_BASE64 — App Store Provisioning Profile (.mobileprovision),
 #                                   base64-encoded
-# IOS_PROVISIONING_PROFILE_NAME — Anzeigename des Profils (z.B. "FireRechner AppStore")
+# IOS_PROVISIONING_PROFILE_NAME — Anzeigename des Profils
 # APPLE_TEAM_ID                 — 10-stellige Apple Developer Team-ID
 # ASC_API_KEY_BASE64            — App Store Connect API Key (.p8), base64-encoded
 # ASC_API_KEY_ID                — Key-ID (z.B. "ABCDEF1234")
@@ -30,19 +31,29 @@ jobs:
     steps:
       # ── 1. Source ────────────────────────────────────────────────────────────
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       # ── 2. Web-Build ─────────────────────────────────────────────────────────
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
+
+      - name: Derive version (tag must match package.json)
+        run: node scripts/ciVersion.js
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
 
       - name: Build web app
         run: npm run build
+
+      - name: Ensure CocoaPods is installed
+        run: |
+          if ! command -v pod >/dev/null; then
+            brew install cocoapods
+          fi
+          pod --version
 
       - name: Sync Capacitor (iOS)
         run: npx cap sync ios
@@ -61,23 +72,56 @@ jobs:
           security list-keychains -d user -s "${KEYCHAIN_PATH}" $(security list-keychains -d user | tr -d '"')
 
       - name: Import distribution certificate
+        env:
+          P12_BASE64: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
         run: |
-          CERT_PATH="$RUNNER_TEMP/cert.p12"
-          echo "${{ secrets.IOS_CERTIFICATE_BASE64 }}" | openssl base64 -d -A > "${CERT_PATH}"
-          security import "${CERT_PATH}" \
-            -k "${KEYCHAIN_PATH}" \
-            -P "${{ secrets.IOS_CERTIFICATE_PASSWORD }}" \
-            -T /usr/bin/codesign \
-            -T /usr/bin/xcodebuild
+          CERT_DIR=$(mktemp -d "$RUNNER_TEMP/cert.XXXXXX")
+          trap 'rm -rf "$CERT_DIR"' EXIT
+          CERT_PATH="$CERT_DIR/cert.p12"
+
+          # Decode tolerantly (quotes, "\n", line breaks, URL-safe); logs metadata only
+          node scripts/ciDecodeSecret.js P12_BASE64 "$CERT_PATH" der
+          openssl version
+
+          # OpenSSL 3+ needs -legacy for RC2/3DES-encrypted .p12 files (LibreSSL has no such flag)
+          p12() { openssl pkcs12 -legacy "$@" 2>/dev/null || openssl pkcs12 "$@"; }
+
+          # Diagnostics only (algorithms and MAC, no key material)
+          { openssl pkcs12 -legacy -in "$CERT_PATH" -passin env:P12_PASSWORD -info -noout 2>&1 \
+            || openssl pkcs12 -in "$CERT_PATH" -passin env:P12_PASSWORD -info -noout 2>&1; } \
+            | grep -E "MAC|PKCS7|Shrouded|Bag|error" || true
+
+          if security import "$CERT_PATH" -f pkcs12 -k "$KEYCHAIN_PATH" -P "$P12_PASSWORD" \
+               -T /usr/bin/codesign -T /usr/bin/xcodebuild; then
+            echo "Imported certificate as PKCS#12"
+          else
+            # macOS 26 rejects some PKCS#12 encodings ("Unknown format in import").
+            # Fall back to importing key (traditional RSA PEM) and certificate separately.
+            echo "::warning::PKCS#12 import failed, importing key and certificate as PEM instead"
+            p12 -in "$CERT_PATH" -passin env:P12_PASSWORD -nocerts -nodes -out "$CERT_DIR/key-p8.pem"
+            p12 -in "$CERT_PATH" -passin env:P12_PASSWORD -clcerts -nokeys -out "$CERT_DIR/cert.pem"
+            openssl pkey -in "$CERT_DIR/key-p8.pem" -traditional -out "$CERT_DIR/key.pem" 2>/dev/null \
+              || openssl rsa -in "$CERT_DIR/key-p8.pem" -out "$CERT_DIR/key.pem"
+            security import "$CERT_DIR/key.pem" -f openssl -t priv -k "$KEYCHAIN_PATH" \
+              -T /usr/bin/codesign -T /usr/bin/xcodebuild
+            security import "$CERT_DIR/cert.pem" -f x509 -t cert -k "$KEYCHAIN_PATH"
+          fi
+
           security set-key-partition-list \
             -S apple-tool:,apple: \
             -s -k "${KEYCHAIN_PASSWORD}" \
             "${KEYCHAIN_PATH}"
 
+          echo "Signing identities in build keychain:"
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH"
+
       - name: Install provisioning profile
+        env:
+          PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
         run: |
           PROFILE_PATH="$RUNNER_TEMP/profile.mobileprovision"
-          echo "${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}" | openssl base64 -d -A > "${PROFILE_PATH}"
+          node scripts/ciDecodeSecret.js PROFILE_BASE64 "${PROFILE_PATH}" der
           # Lese UUID aus dem Profil
           UUID=$(security cms -D -i "${PROFILE_PATH}" | \
             plutil -extract UUID raw -)
@@ -88,9 +132,11 @@ jobs:
 
       # ── 4. App Store Connect API Key ────────────────────────────────────────
       - name: Set up App Store Connect API key
+        env:
+          ASC_KEY_BASE64: ${{ secrets.ASC_API_KEY_BASE64 }}
         run: |
           ASC_KEY_PATH="$RUNNER_TEMP/AuthKey_${{ secrets.ASC_API_KEY_ID }}.p8"
-          echo "${{ secrets.ASC_API_KEY_BASE64 }}" | openssl base64 -d -A > "${ASC_KEY_PATH}"
+          node scripts/ciDecodeSecret.js ASC_KEY_BASE64 "${ASC_KEY_PATH}" pem
           echo "ASC_KEY_PATH=${ASC_KEY_PATH}" >> "$GITHUB_ENV"
 
       # ── 5. ExportOptions plists ──────────────────────────────────────────────
@@ -120,18 +166,24 @@ jobs:
 
       # ── 6. Xcode Build & Archive ─────────────────────────────────────────────
       - name: Build Xcode archive
+        # Signing settings are passed as APP_* variables that only the App target
+        # reads (see project.pbxproj). Passing CODE_SIGN_*/PROVISIONING_PROFILE_SPECIFIER
+        # globally would also apply them to plugin/resource bundle targets, which
+        # fails with "... does not support provisioning profiles".
         run: |
           xcodebuild \
             -workspace ios/App/App.xcworkspace \
             -scheme App \
             -configuration Release \
             -destination "generic/platform=iOS" \
-            -archivePath "$RUNNER_TEMP/FireRechner.xcarchive" \
-            CODE_SIGN_STYLE=Manual \
-            CODE_SIGN_IDENTITY="Apple Distribution" \
-            PROVISIONING_PROFILE_SPECIFIER="${{ secrets.IOS_PROVISIONING_PROFILE_NAME }}" \
+            -archivePath "$RUNNER_TEMP/SecureQR.xcarchive" \
+            APP_CODE_SIGN_STYLE=Manual \
+            APP_CODE_SIGN_IDENTITY="Apple Distribution" \
+            APP_PROVISIONING_PROFILE_SPECIFIER="${{ secrets.IOS_PROVISIONING_PROFILE_NAME }}" \
             DEVELOPMENT_TEAM="${{ secrets.APPLE_TEAM_ID }}" \
             OTHER_CODE_SIGN_FLAGS="--keychain ${KEYCHAIN_PATH}" \
+            MARKETING_VERSION="${VERSION_NAME}" \
+            CURRENT_PROJECT_VERSION="${IOS_BUILD_NUMBER}" \
             archive
 
       # ── 7. IPA exportieren ───────────────────────────────────────────────────
@@ -139,19 +191,19 @@ jobs:
         run: |
           xcodebuild \
             -exportArchive \
-            -archivePath "$RUNNER_TEMP/FireRechner.xcarchive" \
+            -archivePath "$RUNNER_TEMP/SecureQR.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions-export.plist" \
             -exportPath "$RUNNER_TEMP/export"
-          VERSION="${GITHUB_REF_NAME:-dev}"
-          cp "$RUNNER_TEMP/export/App.ipa" "fireCalculator-${VERSION}.ipa"
-          echo "IPA_PATH=fireCalculator-${VERSION}.ipa" >> "$GITHUB_ENV"
+          VERSION="v${VERSION_NAME}"
+          cp "$RUNNER_TEMP/export/App.ipa" "secureqr-${VERSION}.ipa"
+          echo "IPA_PATH=secureqr-${VERSION}.ipa" >> "$GITHUB_ENV"
 
       # ── 8. TestFlight Upload ─────────────────────────────────────────────────
       - name: Upload to TestFlight
         run: |
           xcodebuild \
             -exportArchive \
-            -archivePath "$RUNNER_TEMP/FireRechner.xcarchive" \
+            -archivePath "$RUNNER_TEMP/SecureQR.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions-upload.plist" \
             -exportPath "$RUNNER_TEMP/upload" \
             -authenticationKeyPath "${ASC_KEY_PATH}" \
@@ -160,9 +212,10 @@ jobs:
 
       # ── 9. GitHub Release ────────────────────────────────────────────────────
       - name: Upload IPA to GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
-          generate_release_notes: false   # Android-Job schreibt die Notes
+          tag_name: v${{ env.VERSION_NAME }}   # also works for workflow_call / manual runs
+          generate_release_notes: false   # Release-Notes kommen vom Android-Job
           files: ${{ env.IPA_PATH }}
 
       # ── 10. Aufräumen ────────────────────────────────────────────────────────

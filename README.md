@@ -152,6 +152,34 @@ The SonarCloud dashboard provides detailed insights into code quality metrics, s
 
 **View the full analysis:** [SonarCloud Dashboard](https://sonarcloud.io/summary/new_code?id=ChristianScheub_Typescript_Capacitor_SecureQR)
 
+## Releases
+
+Versions have a single source of truth: the `version` field in `package.json`.
+`scripts/ciVersion.js` derives everything else in CI:
+
+| Output | Example | Used for |
+|--------|---------|----------|
+| `VERSION_NAME` | `1.2.2` | Android `versionName`, iOS `MARKETING_VERSION` |
+| `VERSION_CODE` | `10202` | Android `versionCode` (`MAJOR*10000 + MINOR*100 + PATCH`) |
+| `IOS_BUILD_NUMBER` | `10202.42` | iOS `CURRENT_PROJECT_VERSION` (version code + workflow run number) |
+
+### Release steps
+
+```bash
+npm version 1.2.3 --no-git-tag-version   # bumps package.json + package-lock.json
+# commit, open a PR, merge it into main
+```
+
+On every push to `main`, `.github/workflows/release-on-merge.yml` checks whether a tag `v<version>` exists. If it does not, the workflow creates the tag and the GitHub release and then starts:
+
+- `release-AND-gitHub.yml`: signed APK + AAB attached to the GitHub release
+- `release-AND-playStore.yml`: AAB uploaded to the Google Play internal track
+- `release-iOS-appStore.yml`: IPA uploaded to TestFlight and attached to the GitHub release
+
+A merge without a version bump does not release anything. Pushing a tag `v<version>` manually still starts the three release workflows directly; the tag must match `package.json`. The version fallbacks in `android/app/build.gradle` and the Xcode project only apply to local builds.
+
+`scripts/ciDecodeSecret.js` decodes the base64 signing secrets for iOS. It tolerates common copy-and-paste defects (the zsh `%` end-of-line marker, quotes, line breaks, URL-safe base64) and logs only metadata. Expected secret format: `base64 -i <file> | tr -d "\n"`.
+
 ## Available Scripts
 
 In the project directory, you can run:
