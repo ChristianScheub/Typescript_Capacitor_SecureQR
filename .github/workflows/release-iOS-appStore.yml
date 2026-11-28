@@ -43,7 +43,7 @@ jobs:
         run: node scripts/ciVersion.js
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Build web app
         run: npm run build
@@ -134,15 +134,17 @@ jobs:
       - name: Set up App Store Connect API key
         env:
           ASC_KEY_BASE64: ${{ secrets.ASC_API_KEY_BASE64 }}
+          ASC_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
         run: |
-          ASC_KEY_PATH="$RUNNER_TEMP/AuthKey_${{ secrets.ASC_API_KEY_ID }}.p8"
+          ASC_KEY_PATH="$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8"
           node scripts/ciDecodeSecret.js ASC_KEY_BASE64 "${ASC_KEY_PATH}" pem
           echo "ASC_KEY_PATH=${ASC_KEY_PATH}" >> "$GITHUB_ENV"
 
       # ── 5. ExportOptions plists ──────────────────────────────────────────────
       - name: Create ExportOptions plists
+        env:
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          TEAM="${{ secrets.APPLE_TEAM_ID }}"
           # Use UUID (already installed) instead of display name to avoid lookup failures
           PROFILE="${PROVISIONING_PROFILE_UUID}"
 
@@ -170,6 +172,9 @@ jobs:
         # reads (see project.pbxproj). Passing CODE_SIGN_*/PROVISIONING_PROFILE_SPECIFIER
         # globally would also apply them to plugin/resource bundle targets, which
         # fails with "... does not support provisioning profiles".
+        env:
+          PROFILE_NAME: ${{ secrets.IOS_PROVISIONING_PROFILE_NAME }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           xcodebuild \
             -workspace ios/App/App.xcworkspace \
@@ -179,8 +184,8 @@ jobs:
             -archivePath "$RUNNER_TEMP/SecureQR.xcarchive" \
             APP_CODE_SIGN_STYLE=Manual \
             APP_CODE_SIGN_IDENTITY="Apple Distribution" \
-            APP_PROVISIONING_PROFILE_SPECIFIER="${{ secrets.IOS_PROVISIONING_PROFILE_NAME }}" \
-            DEVELOPMENT_TEAM="${{ secrets.APPLE_TEAM_ID }}" \
+            APP_PROVISIONING_PROFILE_SPECIFIER="${PROFILE_NAME}" \
+            DEVELOPMENT_TEAM="${TEAM_ID}" \
             OTHER_CODE_SIGN_FLAGS="--keychain ${KEYCHAIN_PATH}" \
             MARKETING_VERSION="${VERSION_NAME}" \
             CURRENT_PROJECT_VERSION="${IOS_BUILD_NUMBER}" \
@@ -200,6 +205,9 @@ jobs:
 
       # ── 8. TestFlight Upload ─────────────────────────────────────────────────
       - name: Upload to TestFlight
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
         run: |
           xcodebuild \
             -exportArchive \
@@ -207,8 +215,8 @@ jobs:
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions-upload.plist" \
             -exportPath "$RUNNER_TEMP/upload" \
             -authenticationKeyPath "${ASC_KEY_PATH}" \
-            -authenticationKeyID "${{ secrets.ASC_API_KEY_ID }}" \
-            -authenticationKeyIssuerID "${{ secrets.ASC_API_ISSUER_ID }}"
+            -authenticationKeyID "${ASC_KEY_ID}" \
+            -authenticationKeyIssuerID "${ASC_ISSUER_ID}"
 
       # ── 9. GitHub Release ────────────────────────────────────────────────────
       - name: Upload IPA to GitHub Release
