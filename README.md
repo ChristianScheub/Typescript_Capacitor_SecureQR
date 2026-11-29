@@ -196,8 +196,8 @@ It correctly bundles React in production mode and optimizes the build for the be
 The build is minified and the filenames include the hashes.\
 Your app is ready to be deployed!
 
-### `npx license-checker --json --production --out licenses.json`
-Generate the JSON with the licenses of the NPM packages used. This can then replace the existing license json under /legal/usedLibs.
+### `npx license-checker --json --production --out src/legal/usedLibs/licenses.json`
+Runs automatically as part of `npm run build` and regenerates the license list shown in the app (production dependencies only). The CLI comes from `@lizenz/checker`, the maintained successor of `license-checker` (same CLI and JSON format).
 
 
 ## Expanding the ESLint configuration
@@ -277,7 +277,6 @@ According to the command npm list You can see the deeper NPM modules used and wh
 <br />├── identity-obj-proxy@3.0.0
 <br />├── jest-environment-jsdom@30.3.0
 <br />├── jest@29.7.0
-<br />├── license-checker@25.0.1
 <br />├── qr-scanner@1.4.2
 <br />├── qrcode@1.5.4
 <br />├── react-bootstrap@2.10.10
