@@ -9,8 +9,8 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         // CI sets VERSION_CODE / VERSION_NAME from package.json (scripts/ciVersion.js);
         // the fallbacks only apply to local builds.
-        versionCode = Integer.parseInt(System.getenv("VERSION_CODE") ?: "10202")
-        versionName = System.getenv("VERSION_NAME") ?: "1.2.2"
+        versionCode = Integer.parseInt(System.getenv("VERSION_CODE") ?: "10203")
+        versionName = System.getenv("VERSION_NAME") ?: "1.2.3"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'

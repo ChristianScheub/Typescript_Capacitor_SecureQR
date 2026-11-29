@@ -30,7 +30,20 @@ jobs:
       - name: Run tests with coverage
         run: npm run test:coverage
       
+      # The project is analysed by SonarCloud Automatic Analysis. A CI scan only
+      # runs once a SONAR_TOKEN secret is configured (and Automatic Analysis is
+      # switched off in SonarCloud); without it the step is skipped.
+      - name: Check for SONAR_TOKEN
+        id: sonar
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          if [ -n "$SONAR_TOKEN" ]; then echo "enabled=true" >> "$GITHUB_OUTPUT"; else
+            echo "::notice::SONAR_TOKEN not set, skipping CI scan (SonarCloud Automatic Analysis is used)"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"; fi
+
       - name: SonarCloud Scan
+        if: steps.sonar.outputs.enabled == 'true'
         uses: SonarSource/sonarqube-scan-action@v8
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
